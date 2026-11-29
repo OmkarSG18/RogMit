@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-900: #073D27;
+  --color-brand-800: #0B5D3B;
+  --color-brand-700: #11754C;
+  --color-brand-600: #188D5D;
+  --color-brand-100: #E2F2EA;
+  --color-brand-50: #F4F8F5;
+  --color-surface: #FFFFFF;
+  --color-ink: #0E2419;
+  --color-ink-muted: #425B4E;
+}
+
+@layer base {
+  html {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari",
+      "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Bengali", sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 3px solid #0B5D3B;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes mic-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-mic-ring {
+  animation: mic-ring 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+@media print {
+  header,
+  footer,
+  nav[aria-label="Triage progress"],
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: rogmit
+    runtime: static
+    buildCommand: npm ci && npm test && npm run build
+    staticPublishPath: dist
+    headers:
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache, no-store, must-revalidate
+      - path: /manifest.webmanifest
+        name: Cache-Control
+        value: no-cache
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
