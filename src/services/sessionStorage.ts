@@ -1,10 +1,14 @@
-import type { SavedSummary } from '../types/triage';
+import type { ReassessmentRecord, SavedSummary } from '../types/triage';
 
 const STORAGE_KEY = 'rogmit_saved_summaries_v1';
 
 export interface SessionStorageService {
   listSummaries(): SavedSummary[];
   saveSummary(summary: SavedSummary): SavedSummary[];
+  appendReassessment(
+    summaryId: string,
+    record: ReassessmentRecord
+  ): SavedSummary[];
   deleteSummary(id: string): SavedSummary[];
   clearAll(): void;
 }
@@ -25,8 +29,35 @@ class LocalSessionStorageService implements SessionStorageService {
   }
 
   saveSummary(summary: SavedSummary): SavedSummary[] {
-    const existing = this.listSummaries().filter((item) => item.id !== summary.id);
-    const updated = [summary, ...existing].slice(0, 30);
+    const normalized: SavedSummary = {
+      ...summary,
+      schemaVersion: summary.schemaVersion ?? 2,
+      reassessments: summary.reassessments ?? [],
+    };
+    const existing = this.listSummaries().filter(
+      (item) => item.id !== normalized.id
+    );
+    const updated = [normalized, ...existing].slice(0, 30);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    }
+    return updated;
+  }
+
+  appendReassessment(
+    summaryId: string,
+    record: ReassessmentRecord
+  ): SavedSummary[] {
+    const existing = this.listSummaries();
+    const updated = existing.map((item) => {
+      if (item.id !== summaryId) return item;
+      const prevHistory = item.reassessments ?? [];
+      return {
+        ...item,
+        schemaVersion: 2,
+        reassessments: [...prevHistory, record],
+      };
+    });
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
     }

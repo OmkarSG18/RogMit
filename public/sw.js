@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rogmit-shell-v3';
+const CACHE_NAME = 'rogmit-shell-v4';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -33,12 +33,13 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/sw.js') return;
 
-  // Network-first for HTML navigation so deployed updates are picked up immediately
+  // Network-first for HTML navigation so new deployments are picked up immediately
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response.ok) {
+          const contentType = response.headers.get('content-type') || '';
+          if (response.ok && contentType.includes('text/html')) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
           }
@@ -49,7 +50,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static assets (hashed JS/CSS, icons, manifest)
+  // Cache-first for immutable hashed bundles, icons, and manifest
+  const isCacheableStatic =
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname === '/manifest.webmanifest';
+
+  if (!isCacheableStatic) return;
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;

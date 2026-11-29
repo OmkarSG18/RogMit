@@ -1,4 +1,6 @@
-export type LanguageCode = 'hi' | 'mr' | 'ta' | 'te' | 'bn';
+export type LanguageCode = 'kn' | 'en' | 'hi' | 'mr' | 'ta' | 'te' | 'bn';
+
+export type ConsultationMode = 'patient' | 'asha_anm';
 
 export type TriageStage =
   | 'welcome'
@@ -13,11 +15,32 @@ export type TriageLevel = 'green' | 'yellow' | 'red';
 
 export type AnswerValue = 'yes' | 'no' | 'unsure';
 
+export type SymptomTrend = 'improved' | 'unchanged' | 'worsened';
+
+export interface ReassessmentRecord {
+  id: string;
+  assessedAt: string;
+  trend: SymptomTrend;
+  newSymptoms: string;
+  consultedDoctor: AnswerValue;
+  updatedAnswers: FollowUpAnswer[];
+  decision: TriageDecision;
+  guidanceSummary: string;
+}
+
+export type SexAssignedAtBirth =
+  | 'male'
+  | 'female'
+  | 'intersex'
+  | 'not_sure'
+  | 'prefer_not_to_say';
+
 export interface PatientInfo {
   nameOrRelation: string;
   ageYears: number | null;
   ageGroup: 'under_5' | '5_to_64' | '65_plus' | 'unknown';
-  pregnantOrPostpartum: AnswerValue;
+  sexAssignedAtBirth: SexAssignedAtBirth | null;
+  pregnantOrPostpartum: AnswerValue | null;
 }
 
 export interface FollowUpQuestion {
@@ -42,14 +65,18 @@ export interface TriageDecision {
 }
 
 export interface SavedSummary {
+  schemaVersion?: number;
   id: string;
   createdAt: string;
   language: LanguageCode;
+  consultationMode?: ConsultationMode;
+  workerConsentConfirmed?: boolean;
   patientInfo: PatientInfo;
   symptomText: string;
   symptomDuration: string;
   followUpAnswers: FollowUpAnswer[];
   decision: TriageDecision;
+  reassessments?: ReassessmentRecord[];
 }
 
 export interface TriageSessionState {

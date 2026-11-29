@@ -1,4 +1,4 @@
-import { Trash2, X } from 'lucide-react';
+import { RefreshCw, Trash2, X } from 'lucide-react';
 import type { UIStrings } from '../config/languages';
 import type { SavedSummary, TriageLevel } from '../types/triage';
 
@@ -6,6 +6,7 @@ interface SavedSummariesModalProps {
   isOpen: boolean;
   onClose: () => void;
   summaries: SavedSummary[];
+  onStartReassessment: (summaryId: string) => void;
   onDelete: (id: string) => void;
   onClearAll: () => void;
   strings: UIStrings;
@@ -21,6 +22,7 @@ export function SavedSummariesModal({
   isOpen,
   onClose,
   summaries,
+  onStartReassessment,
   onDelete,
   onClearAll,
   strings,
@@ -74,7 +76,8 @@ export function SavedSummariesModal({
                     </span>
                     <p className="mt-1.5 text-xs font-medium text-[#425B4E]">
                       {new Date(item.createdAt).toLocaleString()} •{' '}
-                      {item.patientInfo.nameOrRelation || 'Patient'}
+                      {item.patientInfo.nameOrRelation ||
+                        strings.summaryStage.notProvided}
                     </p>
                   </div>
                   <button
@@ -92,6 +95,21 @@ export function SavedSummariesModal({
                 <p className="mt-1 text-xs text-[#425B4E]">
                   {item.decision.recommendedAction}
                 </p>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onStartReassessment(item.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#0B5D3B] bg-white px-3 py-1.5 text-xs font-bold text-[#0B5D3B] hover:bg-[#E2F2EA]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    {strings.reassessment.buttonLabel}
+                    {(item.reassessments?.length ?? 0) > 0 && (
+                      <span className="rounded-full bg-[#0B5D3B] px-1.5 text-[10px] text-white">
+                        {item.reassessments?.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
               </article>
             ))
           )}

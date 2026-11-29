@@ -1,14 +1,24 @@
 import type { UIStrings } from '../config/languages';
 import type {
-  AnswerValue,
+  ConsultationMode,
   FollowUpAnswer,
   FollowUpQuestion,
   PatientInfo,
+  ReassessmentRecord,
   TriageDecision,
 } from '../types/triage';
+import { generateHealthGuidance } from './guidanceEngine';
+import {
+  formatAgeGroupLabel,
+  formatStructuredReportText,
+  sexLabel,
+} from './reportFormatter';
+
+export { formatAgeGroupLabel, sexLabel };
 
 export interface DoctorSummaryPayload {
   strings: UIStrings;
+  consultationMode?: ConsultationMode;
   patientInfo: PatientInfo;
   symptomText: string;
   symptomDuration: string;
@@ -16,54 +26,21 @@ export interface DoctorSummaryPayload {
   answers: FollowUpAnswer[];
   decision: TriageDecision;
   assessedAt: string;
+  reassessments?: ReassessmentRecord[];
 }
 
-function answerLabel(val: AnswerValue, strings: UIStrings): string {
-  if (val === 'yes') return strings.followUpStage.yes;
-  if (val === 'no') return strings.followUpStage.no;
-  return strings.followUpStage.unknown;
-}
-
-export function formatDoctorSummaryText({
-  strings,
-  patientInfo,
-  symptomText,
-  symptomDuration,
-  questions,
-  answers,
-  decision,
-  assessedAt,
-}: DoctorSummaryPayload): string {
-  const outcomeTitle =
-    decision.level === 'red'
-      ? strings.outcomeStage.redTitle
-      : decision.level === 'yellow'
-        ? strings.outcomeStage.yellowTitle
-        : strings.outcomeStage.greenTitle;
-
-  const formattedDate = new Date(assessedAt).toLocaleString();
-  const answerLines = answers.map((a) => {
-    const prompt =
-      questions.find((q) => q.id === a.questionId)?.prompt ?? a.questionText;
-    return `- ${prompt}: ${answerLabel(a.answer, strings)}`;
+export function formatDoctorSummaryText(payload: DoctorSummaryPayload): string {
+  const guidance = generateHealthGuidance(
+    payload.symptomText,
+    payload.patientInfo,
+    payload.answers,
+    payload.decision,
+    payload.strings
+  );
+  return formatStructuredReportText({
+    ...payload,
+    guidance,
   });
-
-  return [
-    `${strings.appName} — ${strings.summaryStage.title}`,
-    `${strings.summaryStage.dateTimeLabel}: ${formattedDate}`,
-    `${strings.summaryStage.patientLabel}: ${patientInfo.nameOrRelation || strings.summaryStage.notProvided}`,
-    `${strings.summaryStage.ageLabel}: ${
-      patientInfo.ageYears !== null
-        ? `${patientInfo.ageYears} (${patientInfo.ageGroup})`
-        : patientInfo.ageGroup
-    }`,
-    `${strings.summaryStage.symptomsLabel}: ${symptomText}`,
-    `${strings.summaryStage.durationLabel}: ${symptomDuration || strings.summaryStage.notProvided}`,
-    `${strings.summaryStage.answersLabel}:`,
-    ...answerLines,
-    `${strings.summaryStage.triageLabel}: ${outcomeTitle}`,
-    `${strings.summaryStage.disclaimerLabel}: ${strings.mandatoryDisclaimer}`,
-  ].join('\n');
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

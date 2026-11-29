@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { getUIStrings, LOCALE_MAP } from '../config/i18n';
@@ -10,11 +10,16 @@ import {
 import { sessionStorageService } from '../services/sessionStorage';
 import {
   copyTextToClipboard,
+  formatAgeGroupLabel,
   formatDoctorSummaryText,
   shareSummaryText,
 } from '../services/summaryExport';
-import { buildFollowUpQuestions, evaluateTriage } from '../services/triageEngine';
-import type { LanguageCode, PatientInfo } from '../types/triage';
+import {
+  buildFollowUpQuestions,
+  evaluateTriage,
+  shouldAskPregnancyQuestion,
+} from '../services/triageEngine';
+import type { LanguageCode, PatientInfo, SexAssignedAtBirth } from '../types/triage';
 
 function collectLeafStrings(obj: unknown, prefix = ''): Array<[string, string]> {
   if (typeof obj === 'string') return [[prefix, obj]];
@@ -72,14 +77,17 @@ class MockSpeechRecognition {
 }
 
 describe('RogMit Language & Translation Completeness', () => {
-  it('configures all 5 languages with BCP-47 speech codes', () => {
+  it('configures all 7 languages with BCP-47 speech codes and Kannada as default primary', () => {
     const expected: Record<LanguageCode, string> = {
+      kn: 'kn-IN',
+      en: 'en-IN',
       hi: 'hi-IN',
       mr: 'mr-IN',
       ta: 'ta-IN',
       te: 'te-IN',
       bn: 'bn-IN',
     };
+    expect(SUPPORTED_LANGUAGES.kn.isPrimary).toBe(true);
     for (const [code, bcp47] of Object.entries(expected)) {
       const cfg = SUPPORTED_LANGUAGES[code as LanguageCode];
       expect(cfg.speechRecognitionLang).toBe(bcp47);
@@ -87,32 +95,93 @@ describe('RogMit Language & Translation Completeness', () => {
     }
   });
 
-  it('has complete non-empty translations for all 5 languages without silent Hindi fallback', () => {
+  it('has complete non-empty translations for all 7 languages without English or Hindi fallback in Kannada', () => {
+    const enLeaves = collectLeafStrings(LOCALE_MAP.en);
     const hiLeaves = collectLeafStrings(LOCALE_MAP.hi);
-    expect(hiLeaves.length).toBeGreaterThan(50);
+    expect(enLeaves.length).toBeGreaterThan(60);
+    expect(hiLeaves.length).toBe(enLeaves.length);
 
-    for (const lang of ['mr', 'ta', 'te', 'bn'] as LanguageCode[]) {
+    for (const lang of ['kn', 'hi', 'mr', 'ta', 'te', 'bn'] as LanguageCode[]) {
       const locale = getUIStrings(lang);
       const leaves = collectLeafStrings(locale);
-      expect(leaves.length).toBe(hiLeaves.length);
+      expect(leaves.length).toBe(enLeaves.length);
 
       for (const [key, val] of leaves) {
         expect(val.trim().length, `${lang}.${key} should be non-empty`).toBeGreaterThan(0);
       }
 
-      // Verify major medical questions & stage headings are natively translated, not Hindi
+      // Verify major medical questions, stage headings, and patient profiling are natively translated
       expect(locale.followUpStage.questions.breathing).not.toBe(
-        LOCALE_MAP.hi.followUpStage.questions.breathing
+        LOCALE_MAP.en.followUpStage.questions.breathing
       );
-      expect(locale.followUpStage.questions.chestPain).not.toBe(
-        LOCALE_MAP.hi.followUpStage.questions.chestPain
+      expect(locale.patientStage.sexLabel).not.toBe(
+        LOCALE_MAP.en.patientStage.sexLabel
+      );
+      expect(locale.patientStage.pregnantLabel).not.toBe(
+        LOCALE_MAP.en.patientStage.pregnantLabel
       );
       expect(locale.outcomeStage.redTitle).not.toBe(
-        LOCALE_MAP.hi.outcomeStage.redTitle
+        LOCALE_MAP.en.outcomeStage.redTitle
       );
-      expect(locale.welcomeSpokenGreeting).not.toBe(
-        LOCALE_MAP.hi.welcomeSpokenGreeting
+
+      if (lang === 'kn') {
+        expect(locale.followUpStage.questions.breathing).not.toBe(
+          LOCALE_MAP.hi.followUpStage.questions.breathing
+        );
+        expect(locale.patientStage.sexOptions.female).not.toBe(
+          LOCALE_MAP.en.patientStage.sexOptions.female
+        );
+        expect(locale.patientStage.sexOptions.female).not.toBe(
+          LOCALE_MAP.hi.patientStage.sexOptions.female
+        );
+        expect(locale.welcomeSpokenGreeting).not.toBe(
+          LOCALE_MAP.hi.welcomeSpokenGreeting
+        );
+      }
+
+      // Disclaimer and browser speech support note must be natively translated (not English)
+      expect(locale.mandatoryDisclaimer).not.toBe(
+        LOCALE_MAP.en.mandatoryDisclaimer
       );
+      expect(locale.browserSpeechSupportNote).not.toBe(
+        LOCALE_MAP.en.browserSpeechSupportNote
+      );
+    }
+  });
+
+  it('formats localized age-group labels in all 7 languages without exposing internal identifiers', () => {
+    const rawIds = ['under_5', '5_to_64', '65_plus', 'unknown'] as const;
+    for (const lang of ['kn', 'en', 'hi', 'mr', 'ta', 'te', 'bn'] as LanguageCode[]) {
+      const strings = getUIStrings(lang);
+      for (const id of rawIds) {
+        const label = formatAgeGroupLabel(id, strings);
+        expect(label.trim().length).toBeGreaterThan(0);
+        expect(label).not.toBe(id);
+      }
+      const summary = formatDoctorSummaryText({
+        strings,
+        patientInfo: {
+          nameOrRelation: 'Test',
+          ageYears: 68,
+          ageGroup: '65_plus',
+          sexAssignedAtBirth: 'male',
+          pregnantOrPostpartum: null,
+        },
+        symptomText: 'Fever',
+        symptomDuration: '2 days',
+        questions: buildFollowUpQuestions(strings),
+        answers: [],
+        decision: {
+          level: 'yellow',
+          reasons: [strings.outcomeStage.reasons.elderly],
+          recommendedAction: strings.outcomeStage.yellowAction,
+          safetyNote: strings.mandatoryDisclaimer,
+          isConservativeEscalation: true,
+        },
+        assessedAt: '2026-11-29T12:00:00.000Z',
+      });
+      expect(summary).not.toContain('65_plus');
+      expect(summary).toContain(strings.patientStage.age65Plus);
     }
   });
 });
@@ -123,7 +192,8 @@ describe('RogMit Deterministic Triage & Speech Parsers', () => {
     nameOrRelation: 'स्वयं',
     ageYears: 30,
     ageGroup: '5_to_64',
-    pregnantOrPostpartum: 'no',
+    sexAssignedAtBirth: 'male',
+    pregnantOrPostpartum: null,
   };
 
   it('triggers RED on critical warning signs and never returns GREEN on unknown critical answers', () => {
@@ -178,12 +248,19 @@ describe('RogMit Deterministic Triage & Speech Parsers', () => {
     expect(greenDecision.level).toBe('green');
   });
 
-  it('parses spoken YES / NO / UNKNOWN and patient age + relation', () => {
+  it('parses spoken YES / NO / UNKNOWN and patient age + relation including Kannada and English', () => {
+    expect(parseSpokenAnswer('ಹೌದು')).toBe('yes');
+    expect(parseSpokenAnswer('ಇಲ್ಲ')).toBe('no');
+    expect(parseSpokenAnswer('ಗೊತ್ತಿಲ್ಲ')).toBe('unsure');
     expect(parseSpokenAnswer('हाँ')).toBe('yes');
     expect(parseSpokenAnswer('नहीं')).toBe('no');
     expect(parseSpokenAnswer('पता नहीं')).toBe('unsure');
     expect(parseSpokenAnswer('ஆம்')).toBe('yes');
     expect(parseSpokenAnswer('లేదు')).toBe('no');
+
+    const knParsed = parseSpokenPatientInfo('ಅಮ್ಮ 58 ವರ್ಷ', 'kn');
+    expect(knParsed.ageYears).toBe(58);
+    expect(knParsed.relation).toBe('ಅಮ್ಮ');
 
     const parsed = parseSpokenPatientInfo('माँ 58 साल', 'hi');
     expect(parsed.ageYears).toBe(58);
@@ -202,11 +279,18 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
     });
   });
 
-  it('completes the full 7-stage Hindi flow with voice input, confirmation, one-by-one follow-ups, and language switching without losing answers', () => {
+  it('defaults to Kannada, allows immediate switching to Hindi/English, and completes the full 7-stage flow without losing answers', () => {
     render(<App />);
+    const kn = getUIStrings('kn');
     const hi = getUIStrings('hi');
 
-    // Stage 1: Welcome greeting visible
+    // Stage 1: Kannada default greeting visible
+    expect(screen.getByText(`“${kn.welcomeSpokenGreeting}”`)).toBeInTheDocument();
+
+    // Switch immediately to Hindi for Hindi flow test
+    fireEvent.change(screen.getByLabelText(kn.languageLabel), {
+      target: { value: 'hi' },
+    });
     expect(screen.getByText(`“${hi.welcomeSpokenGreeting}”`)).toBeInTheDocument();
 
     // Start voice triage from Welcome
@@ -239,8 +323,8 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: hi.continueButton }));
 
-    // Stage 4: Follow-up questions one at a time (5 questions)
-    expect(screen.getByText('सवाल 1 / 5')).toBeInTheDocument();
+    // Stage 4: Follow-up questions one at a time (4 questions — pregnancy is NOT repeated)
+    expect(screen.getByText('सवाल 1 / 4')).toBeInTheDocument();
     expect(
       screen.getByText(hi.followUpStage.questions.breathing)
     ).toBeInTheDocument();
@@ -254,8 +338,8 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
       screen.getByText(mr.followUpStage.questions.breathing)
     ).toBeInTheDocument();
 
-    // Answer all 5 questions (NO, NO, NO, NO, NO)
-    for (let i = 0; i < 5; i += 1) {
+    // Answer all 4 questions (NO, NO, NO, NO)
+    for (let i = 0; i < 4; i += 1) {
       fireEvent.click(screen.getByRole('button', { name: mr.followUpStage.no }));
     }
 
@@ -269,7 +353,9 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
     expect(
       screen.getByRole('heading', { name: mr.summaryStage.title })
     ).toBeInTheDocument();
-    expect(screen.getByText('दो दिन से तेज बुखार है')).toBeInTheDocument();
+    expect(
+      screen.getAllByText('दो दिन से तेज बुखार है').length
+    ).toBeGreaterThan(0);
     expect(screen.getByText('माँ')).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole('button', { name: mr.summaryStage.finishButton })
@@ -282,30 +368,30 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
 
   it('shows retry and automatically displays fallback notice after two speech recognition failures', () => {
     render(<App />);
-    const hi = getUIStrings('hi');
+    const kn = getUIStrings('kn');
 
-    fireEvent.click(screen.getByRole('button', { name: hi.orTypeInstead }));
-    expect(screen.getByText(hi.symptomStage.title)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: kn.orTypeInstead }));
+    expect(screen.getByText(kn.symptomStage.title)).toBeInTheDocument();
 
     // Failure 1
     fireEvent.click(
-      screen.getByRole('button', { name: hi.symptomStage.tapToSpeak })
+      screen.getByRole('button', { name: kn.symptomStage.tapToSpeak })
     );
     act(() => {
       MockSpeechRecognition.latestInstance?.emitError('no-speech');
     });
-    expect(screen.getByRole('alert')).toHaveTextContent(hi.speechErrors.noSpeech);
+    expect(screen.getByRole('alert')).toHaveTextContent(kn.speechErrors.noSpeech);
     expect(
-      screen.getByRole('button', { name: hi.retryMicButton })
+      screen.getByRole('button', { name: kn.retryMicButton })
     ).toBeInTheDocument();
 
     // Failure 2 -> triggers automatic fallback notice
-    fireEvent.click(screen.getByRole('button', { name: hi.retryMicButton }));
+    fireEvent.click(screen.getByRole('button', { name: kn.retryMicButton }));
     act(() => {
       MockSpeechRecognition.latestInstance?.emitError('network');
     });
     expect(
-      screen.getByText(hi.speechErrors.fallbackActivatedNotice)
+      screen.getByText(kn.speechErrors.fallbackActivatedNotice)
     ).toBeInTheDocument();
   });
 
@@ -320,20 +406,22 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
         nameOrRelation: 'स्वयं',
         ageYears: 28,
         ageGroup: '5_to_64',
-        pregnantOrPostpartum: 'no',
+        sexAssignedAtBirth: 'male',
+        pregnantOrPostpartum: null,
       },
       [],
       hi
     );
     expect(missingCritical.level).toBe('yellow');
 
-    // Contradictory pregnancy answers (Stage 3: yes, Stage 4: no) -> conservative YELLOW
-    const contradictoryPregnancy = evaluateTriage(
+    // Positive pregnancy answer on female patient -> conservative YELLOW
+    const positivePregnancy = evaluateTriage(
       'सिरदर्द',
       {
         nameOrRelation: 'बहन',
         ageYears: 26,
         ageGroup: '5_to_64',
+        sexAssignedAtBirth: 'female',
         pregnantOrPostpartum: 'yes',
       },
       questions.map((q) => ({
@@ -344,7 +432,27 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
       })),
       hi
     );
-    expect(contradictoryPregnancy.level).toBe('yellow');
+    expect(positivePregnancy.level).toBe('yellow');
+
+    // Female patient with explicit 'no' pregnancy and no other risks -> GREEN (not auto high-risk)
+    const femaleNotPregnant = evaluateTriage(
+      'हल्की खांसी',
+      {
+        nameOrRelation: 'बहन',
+        ageYears: 26,
+        ageGroup: '5_to_64',
+        sexAssignedAtBirth: 'female',
+        pregnantOrPostpartum: 'no',
+      },
+      questions.map((q) => ({
+        questionId: q.id,
+        questionText: q.prompt,
+        answer: 'no',
+        isCriticalRedFlag: q.isCriticalRedFlag,
+      })),
+      hi
+    );
+    expect(femaleNotPregnant.level).toBe('green');
   });
 
   it('persists summaries to LocalStorage, formats Doctor Summary, and handles clipboard/share fallback', async () => {
@@ -361,7 +469,8 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
       nameOrRelation: 'पिताजी',
       ageYears: 68,
       ageGroup: '65_plus' as const,
-      pregnantOrPostpartum: 'no' as const,
+      sexAssignedAtBirth: 'male' as const,
+      pregnantOrPostpartum: null,
     };
     const decision = evaluateTriage('हल्का बुखार', patient, answers, hi);
     expect(decision.level).toBe('yellow');
@@ -413,24 +522,193 @@ describe('RogMit Full Voice-First UI Flow & Fallback', () => {
 
   it('preserves data on backward navigation and displays offline notice when offline', () => {
     render(<App />);
-    const hi = getUIStrings('hi');
+    const kn = getUIStrings('kn');
 
     // Simulate offline event
     act(() => {
       window.dispatchEvent(new Event('offline'));
     });
-    expect(screen.getByText(hi.offlineNotice)).toBeInTheDocument();
+    expect(screen.getByText(kn.offlineNotice)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: kn.orTypeInstead }));
+    fireEvent.change(screen.getByLabelText(kn.symptomStage.title), {
+      target: { value: 'ಎದೆ ನೋವು' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: kn.continueButton }));
+
+    // Go back from Patient Info to Symptom Description and verify symptom text is preserved
+    fireEvent.click(screen.getByRole('button', { name: kn.backButton }));
+    expect(screen.getByLabelText(kn.symptomStage.title)).toHaveValue(
+      'ಎದೆ ನೋವು'
+    );
+  });
+
+  it('handles sex assigned at birth, conditional pregnancy visibility, stale answer invalidation, and no duplicate pregnancy follow-up', () => {
+    render(<App />);
+    const kn = getUIStrings('kn');
+
+    // Switch to Hindi to verify mid-flow switching across kn -> hi -> ta
+    fireEvent.change(screen.getByLabelText(kn.languageLabel), {
+      target: { value: 'hi' },
+    });
+    const hi = getUIStrings('hi');
+
+    // Verify follow-up questions do not include pregnancy
+    const followUps = buildFollowUpQuestions(hi);
+    expect(followUps.some((q) => q.id === 'pregnancy')).toBe(false);
+    expect(followUps).toHaveLength(4);
+
+    // Navigate to Patient Info
     fireEvent.click(screen.getByRole('button', { name: hi.orTypeInstead }));
     fireEvent.change(screen.getByLabelText(hi.symptomStage.title), {
-      target: { value: 'सीने में दर्द' },
+      target: { value: 'हल्का बुखार' },
     });
     fireEvent.click(screen.getByRole('button', { name: hi.continueButton }));
 
-    // Go back from Patient Info to Symptom Description and verify symptom text is preserved
-    fireEvent.click(screen.getByRole('button', { name: hi.backButton }));
-    expect(screen.getByLabelText(hi.symptomStage.title)).toHaveValue(
-      'सीने में दर्द'
+    const sexGroup = screen.getByRole('group', {
+      name: hi.patientStage.sexLabel,
+    });
+
+    // 1. Male skips pregnancy question
+    fireEvent.click(
+      within(sexGroup).getByRole('button', {
+        name: hi.patientStage.sexOptions.male,
+      })
     );
+    expect(
+      screen.queryByText(hi.patientStage.pregnantLabel)
+    ).not.toBeInTheDocument();
+
+    // 2-5. Female, Intersex, Not sure, Prefer not to say display pregnancy question
+    const nonMaleKeys: Array<Exclude<SexAssignedAtBirth, 'male'>> = [
+      'female',
+      'intersex',
+      'not_sure',
+      'prefer_not_to_say',
+    ];
+    for (const key of nonMaleKeys) {
+      expect(shouldAskPregnancyQuestion(key)).toBe(true);
+      fireEvent.click(
+        within(sexGroup).getByRole('button', {
+          name: hi.patientStage.sexOptions[key],
+        })
+      );
+      expect(
+        screen.getByText(hi.patientStage.pregnantLabel)
+      ).toBeInTheDocument();
+    }
+
+    // Select Female and Positive pregnancy answer ('हाँ')
+    fireEvent.click(
+      screen.getByRole('button', { name: hi.patientStage.sexOptions.female })
+    );
+    const yesButton = screen.getByRole('button', { name: hi.patientStage.yes });
+    fireEvent.click(yesButton);
+    expect(yesButton).toHaveAttribute('aria-pressed', 'true');
+
+    // Changing sex to Male invalidates stale pregnancy answer; switching back to Female starts fresh (not pressed)
+    fireEvent.click(
+      screen.getByRole('button', { name: hi.patientStage.sexOptions.male })
+    );
+    expect(
+      screen.queryByText(hi.patientStage.pregnantLabel)
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: hi.patientStage.sexOptions.female })
+    );
+    expect(
+      screen.getByRole('button', { name: hi.patientStage.yes })
+    ).toHaveAttribute('aria-pressed', 'false');
+
+    // Select 'हाँ' again, switch language to Tamil, and verify answer is retained
+    fireEvent.click(screen.getByRole('button', { name: hi.patientStage.yes }));
+    fireEvent.change(screen.getByLabelText(hi.languageLabel), {
+      target: { value: 'ta' },
+    });
+    const ta = getUIStrings('ta');
+    expect(
+      screen.getByRole('button', { name: ta.patientStage.yes })
+    ).toHaveAttribute('aria-pressed', 'true');
+
+    // Go forward to Follow-up and back to Patient Info; verify sex & pregnancy answers are retained
+    fireEvent.click(screen.getByRole('button', { name: ta.continueButton }));
+    expect(screen.getByText('கேள்வி 1 / 4')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: ta.backButton }));
+    expect(
+      screen.getByRole('button', { name: ta.patientStage.sexOptions.female })
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen.getByRole('button', { name: ta.patientStage.yes })
+    ).toHaveAttribute('aria-pressed', 'true');
+
+    // Unknown pregnancy answer ('தெரியாது') triggers conservative YELLOW outcome
+    const taPregnancyGroup = screen.getByRole('group', {
+      name: ta.patientStage.pregnantLabel,
+    });
+    fireEvent.click(
+      within(taPregnancyGroup).getByRole('button', {
+        name: ta.patientStage.unknown,
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: ta.continueButton }));
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: ta.followUpStage.no }));
+    }
+    expect(screen.getByText(ta.outcomeStage.yellowTitle)).toBeInTheDocument();
+  });
+
+  it('translates triage reasons and preserves RED outcome when switching languages after answering follow-ups', () => {
+    render(<App />);
+    const kn = getUIStrings('kn');
+    const en = getUIStrings('en');
+    const hi = getUIStrings('hi');
+
+    // Switch to English and answer RED emergency follow-up
+    fireEvent.change(screen.getByLabelText(kn.languageLabel), {
+      target: { value: 'en' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: en.orTypeInstead }));
+    fireEvent.change(screen.getByLabelText(en.symptomStage.title), {
+      target: { value: 'Feeling unwell' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: en.continueButton }));
+    fireEvent.click(screen.getByRole('button', { name: en.continueButton }));
+
+    // Answer Yes to severe breathing difficulty, No to remaining 3
+    fireEvent.click(screen.getByRole('button', { name: en.followUpStage.yes }));
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: en.followUpStage.no }));
+    }
+
+    // Verify English RED outcome & English reason
+    expect(screen.getByText(en.outcomeStage.redTitle)).toBeInTheDocument();
+    expect(
+      screen.getByText(en.followUpStage.questions.breathing)
+    ).toBeInTheDocument();
+
+    // Switch to Kannada AFTER answering follow-ups -> outcome stays RED and reason translates to Kannada
+    fireEvent.change(screen.getByLabelText(en.languageLabel), {
+      target: { value: 'kn' },
+    });
+    expect(screen.getByText(kn.outcomeStage.redTitle)).toBeInTheDocument();
+    expect(
+      screen.getByText(kn.followUpStage.questions.breathing)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(en.followUpStage.questions.breathing)
+    ).not.toBeInTheDocument();
+
+    // Switch to Hindi and check Doctor Summary also shows translated reason & no raw age-group id
+    fireEvent.change(screen.getByLabelText(kn.languageLabel), {
+      target: { value: 'hi' },
+    });
+    expect(screen.getByText(hi.outcomeStage.redTitle)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: hi.outcomeStage.viewSummaryButton })
+    );
+    expect(
+      screen.getByText(hi.followUpStage.questions.breathing)
+    ).toBeInTheDocument();
+    expect(screen.getByText(hi.patientStage.age5to64)).toBeInTheDocument();
   });
 });

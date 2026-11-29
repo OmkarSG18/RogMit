@@ -20,11 +20,18 @@ import {
   formatDoctorSummaryText,
   shareSummaryText,
 } from '../services/summaryExport';
+import type { HealthGuidance } from '../services/guidanceEngine';
+import { buildStructuredDoctorReport } from '../services/reportFormatter';
+import { FacilityFinderPanel } from './FacilityFinderPanel';
+import { shouldAskPregnancyQuestion } from '../services/triageEngine';
 import type {
   AnswerValue,
+  ConsultationMode,
   FollowUpAnswer,
   FollowUpQuestion,
   PatientInfo,
+  ReassessmentRecord,
+  SexAssignedAtBirth,
   TriageDecision,
 } from '../types/triage';
 import { MicrophoneButton } from './MicrophoneButton';
@@ -287,6 +294,37 @@ export function PatientInfoScreen({
     { value: 'unknown', label: strings.patientStage.ageUnknown },
   ];
 
+  const sexOptions: Array<{ value: SexAssignedAtBirth; label: string }> = [
+    { value: 'male', label: strings.patientStage.sexOptions.male },
+    { value: 'female', label: strings.patientStage.sexOptions.female },
+    { value: 'intersex', label: strings.patientStage.sexOptions.intersex },
+    { value: 'not_sure', label: strings.patientStage.sexOptions.not_sure },
+    {
+      value: 'prefer_not_to_say',
+      label: strings.patientStage.sexOptions.prefer_not_to_say,
+    },
+  ];
+
+  const showPregnancyQuestion = shouldAskPregnancyQuestion(
+    patientInfo.sexAssignedAtBirth
+  );
+
+  const handleSelectSex = (nextSex: SexAssignedAtBirth) => {
+    const nextRequiresPregnancy = shouldAskPregnancyQuestion(nextSex);
+    const prevRequiredPregnancy = shouldAskPregnancyQuestion(
+      patientInfo.sexAssignedAtBirth
+    );
+    onChangePatientInfo({
+      ...patientInfo,
+      sexAssignedAtBirth: nextSex,
+      pregnantOrPostpartum: !nextRequiresPregnancy
+        ? null
+        : prevRequiredPregnancy
+          ? patientInfo.pregnantOrPostpartum
+          : null,
+    });
+  };
+
   const answerOptions: Array<{ value: AnswerValue; label: string }> = [
     { value: 'yes', label: strings.patientStage.yes },
     { value: 'no', label: strings.patientStage.no },
@@ -404,7 +442,11 @@ export function PatientInfoScreen({
           <span className="block text-sm font-bold text-[#073D27]">
             {strings.patientStage.ageGroupLabel}
           </span>
-          <div className="mt-2 grid grid-cols-2 gap-2.5">
+          <div
+            role="group"
+            aria-label={strings.patientStage.ageGroupLabel}
+            className="mt-2 grid grid-cols-2 gap-2.5"
+          >
             {ageGroups.map((opt) => (
               <button
                 key={opt.value}
@@ -426,21 +468,21 @@ export function PatientInfoScreen({
 
         <div>
           <span className="block text-sm font-bold text-[#073D27]">
-            {strings.patientStage.pregnantLabel}
+            {strings.patientStage.sexLabel}
           </span>
-          <div className="mt-2 grid grid-cols-3 gap-2.5">
-            {answerOptions.map((opt) => (
+          <div
+            role="group"
+            aria-label={strings.patientStage.sexLabel}
+            className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+          >
+            {sexOptions.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
-                onClick={() =>
-                  onChangePatientInfo({
-                    ...patientInfo,
-                    pregnantOrPostpartum: opt.value,
-                  })
-                }
+                aria-pressed={patientInfo.sexAssignedAtBirth === opt.value}
+                onClick={() => handleSelectSex(opt.value)}
                 className={`rounded-xl border px-3 py-3 text-sm font-bold transition ${
-                  patientInfo.pregnantOrPostpartum === opt.value
+                  patientInfo.sexAssignedAtBirth === opt.value
                     ? 'border-[#0B5D3B] bg-[#0B5D3B] text-white'
                     : 'border-[#C2D9CC] bg-[#F4F8F5] text-[#073D27] hover:border-[#0B5D3B]'
                 }`}
@@ -450,6 +492,40 @@ export function PatientInfoScreen({
             ))}
           </div>
         </div>
+
+        {showPregnancyQuestion && (
+          <div>
+            <span className="block text-sm font-bold text-[#073D27]">
+              {strings.patientStage.pregnantLabel}
+            </span>
+            <div
+              role="group"
+              aria-label={strings.patientStage.pregnantLabel}
+              className="mt-2 grid grid-cols-3 gap-2.5"
+            >
+              {answerOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={patientInfo.pregnantOrPostpartum === opt.value}
+                  onClick={() =>
+                    onChangePatientInfo({
+                      ...patientInfo,
+                      pregnantOrPostpartum: opt.value,
+                    })
+                  }
+                  className={`rounded-xl border px-3 py-3 text-sm font-bold transition ${
+                    patientInfo.pregnantOrPostpartum === opt.value
+                      ? 'border-[#0B5D3B] bg-[#0B5D3B] text-white'
+                      : 'border-[#C2D9CC] bg-[#F4F8F5] text-[#073D27] hover:border-[#0B5D3B]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="mt-7 flex items-center justify-between gap-3">
@@ -474,9 +550,11 @@ export function PatientInfoScreen({
   );
 }
 
-/* Stage 4: Follow-Up Questions (One at a Time, Voice + YES/NO/UNKNOWN) */
+/* Stage 4: Follow-Up Questions (One at a Time, Voice + YES/NO/UNKNOWN + ASHA Review) */
 interface FollowUpStageProps {
   strings: UIStrings;
+  consultationMode: ConsultationMode;
+  isReviewingAnswers: boolean;
   questions: FollowUpQuestion[];
   currentIndex: number;
   answers: FollowUpAnswer[];
@@ -486,12 +564,16 @@ interface FollowUpStageProps {
   speechFailureCount: number;
   onToggleVoiceAnswer: (question: FollowUpQuestion) => void;
   onSelectAnswer: (question: FollowUpQuestion, answer: AnswerValue) => void;
+  onEditQuestionIndex: (index: number) => void;
+  onConfirmAnswers: () => void;
   onSpeakPrompt: (text: string) => void;
   onPrevQuestion: () => void;
 }
 
 export function FollowUpScreen({
   strings,
+  consultationMode,
+  isReviewingAnswers,
   questions,
   currentIndex,
   answers,
@@ -501,6 +583,8 @@ export function FollowUpScreen({
   speechFailureCount,
   onToggleVoiceAnswer,
   onSelectAnswer,
+  onEditQuestionIndex,
+  onConfirmAnswers,
   onSpeakPrompt,
   onPrevQuestion,
 }: FollowUpStageProps) {
@@ -512,6 +596,70 @@ export function FollowUpScreen({
     { value: 'no', label: strings.followUpStage.no },
     { value: 'unsure', label: strings.followUpStage.unknown },
   ];
+
+  const answerText = (val?: AnswerValue) => {
+    if (val === 'yes') return strings.followUpStage.yes;
+    if (val === 'no') return strings.followUpStage.no;
+    return strings.followUpStage.unknown;
+  };
+
+  if (consultationMode === 'asha_anm' && isReviewingAnswers) {
+    return (
+      <section className="rounded-3xl border border-[#D7E6DD] bg-white p-6 shadow-sm sm:p-8">
+        <h1 className="text-2xl font-extrabold text-[#073D27]">
+          {strings.ashaMode.reviewAnswersTitle}
+        </h1>
+        <p className="mt-1 text-sm text-[#425B4E]">
+          {strings.ashaMode.reviewAnswersSubtitle}
+        </p>
+
+        <div className="mt-5 space-y-3">
+          {questions.map((q, idx) => {
+            const ans = answers.find((a) => a.questionId === q.id)?.answer;
+            return (
+              <div
+                key={q.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4"
+              >
+                <div>
+                  <p className="text-sm font-bold text-[#0E2419]">{q.prompt}</p>
+                  <p className="mt-1 text-xs font-extrabold text-[#0B5D3B]">
+                    {answerText(ans)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onEditQuestionIndex(idx)}
+                  className="shrink-0 rounded-xl border border-[#0B5D3B] bg-white px-3.5 py-2 text-xs font-bold text-[#0B5D3B] hover:bg-[#E2F2EA]"
+                >
+                  {strings.ashaMode.editAnswerButton}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-7 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => onEditQuestionIndex(questions.length - 1)}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#C2D9CC] bg-white px-4 py-3 text-sm font-bold text-[#073D27] hover:bg-[#F4F8F5]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            {strings.backButton}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirmAnswers}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B5D3B] px-6 py-3 text-sm font-bold text-white hover:bg-[#073D27]"
+          >
+            {strings.ashaMode.submitAssessmentButton}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   const progressText = strings.followUpStage.questionProgress
     .replace('{current}', String(currentIndex + 1))
@@ -617,10 +765,14 @@ export function FollowUpScreen({
   );
 }
 
-/* Stage 5: Triage Outcome */
+/* Stage 5: Assessment, Triage Outcome & Personalized Guidance */
 interface OutcomeStageProps {
   strings: UIStrings;
+  consultationMode: ConsultationMode;
   decision: TriageDecision;
+  guidance: HealthGuidance;
+  selectedDistrict: string;
+  onSelectDistrict: (district: string) => void;
   onSpeakPrompt: (text: string) => void;
   onBack: () => void;
   onViewSummary: () => void;
@@ -628,7 +780,11 @@ interface OutcomeStageProps {
 
 export function TriageOutcomeScreen({
   strings,
+  consultationMode,
   decision,
+  guidance,
+  selectedDistrict,
+  onSelectDistrict,
   onSpeakPrompt,
   onBack,
   onViewSummary,
@@ -655,6 +811,31 @@ export function TriageOutcomeScreen({
   }[decision.level];
 
   const Icon = theme.Icon;
+  const spokenGuidance = [
+    theme.title,
+    guidance.timeframe,
+    guidance.assessmentSummary,
+    ...guidance.nextSteps,
+  ].join('. ');
+
+  const warningCard = (
+    <div
+      className={`rounded-2xl border p-4 ${
+        decision.level === 'red'
+          ? 'border-[#FCA5A5] bg-[#FEF2F2]'
+          : 'border-[#FCD34D] bg-[#FFFBEB]'
+      }`}
+    >
+      <h3 className="text-sm font-extrabold text-[#991B1B]">
+        {strings.guidance.warningSignsTitle}
+      </h3>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-medium text-[#7F1D1D]">
+        {guidance.warningSigns.map((sign) => (
+          <li key={sign}>{sign}</li>
+        ))}
+      </ul>
+    </div>
+  );
 
   return (
     <section className="rounded-3xl border border-[#D7E6DD] bg-white p-6 shadow-sm sm:p-8">
@@ -664,7 +845,7 @@ export function TriageOutcomeScreen({
         </h1>
         <button
           type="button"
-          onClick={() => onSpeakPrompt(`${theme.title}. ${decision.recommendedAction}`)}
+          onClick={() => onSpeakPrompt(spokenGuidance)}
           className="inline-flex items-center gap-1.5 rounded-xl border border-[#C2D9CC] bg-[#F4F8F5] px-3 py-2 text-xs font-bold text-[#073D27]"
         >
           <Volume2 className="h-4 w-4 text-[#0B5D3B]" aria-hidden="true" />
@@ -672,8 +853,31 @@ export function TriageOutcomeScreen({
         </button>
       </div>
 
+      {/* For RED outcomes, show emergency call & urgent instructions immediately at the top */}
+      {decision.level === 'red' && (
+        <div className="mt-4 rounded-2xl border-2 border-[#B42318] bg-[#FEF2F2] p-4">
+          <div className="flex items-center gap-2 text-base font-extrabold text-[#991B1B]">
+            <PhoneCall className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span>{strings.outcomeStage.emergencyCallHint}</span>
+          </div>
+          <p className="mt-1.5 text-sm font-bold text-[#7F1D1D]">
+            {decision.recommendedAction}
+          </p>
+        </div>
+      )}
+
+      {consultationMode === 'asha_anm' && (
+        <p className="mt-3 rounded-xl border border-[#C2D9CC] bg-[#E2F2EA] px-3.5 py-2 text-xs font-semibold text-[#073D27]">
+          {strings.ashaMode.clinicalJudgmentNotice}
+        </p>
+      )}
+
+      {/* B. YOUR TRIAGE RESULT */}
       <div className={`mt-5 rounded-2xl border-2 p-5 ${theme.container}`}>
-        <div className="flex items-start gap-3">
+        <p className="text-xs font-extrabold uppercase tracking-wide text-[#425B4E]">
+          {strings.guidance.triageResultTitle}
+        </p>
+        <div className="mt-2 flex items-start gap-3">
           <span className={`rounded-xl p-2.5 ${theme.badge}`}>
             <Icon className="h-6 w-6" aria-hidden="true" />
           </span>
@@ -681,30 +885,76 @@ export function TriageOutcomeScreen({
             <h2 className="text-lg font-extrabold text-[#0E2419] sm:text-xl">
               {theme.title}
             </h2>
-            <p className="mt-2 text-base font-medium leading-relaxed text-[#0E2419]">
-              {decision.recommendedAction}
+            <p className="mt-1.5 text-sm font-semibold text-[#0E2419]">
+              {guidance.triageMeaning}
+            </p>
+            <p className="mt-2 text-sm font-bold text-[#073D27]">
+              {strings.guidance.timeframeLabel}: {guidance.timeframe}
             </p>
           </div>
         </div>
 
-        {decision.level === 'red' && (
-          <div className="mt-4 flex items-center gap-2 rounded-xl bg-white/85 px-4 py-3 text-sm font-bold text-[#991B1B]">
-            <PhoneCall className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span>{strings.outcomeStage.emergencyCallHint}</span>
-          </div>
-        )}
+        <div className="mt-4 rounded-xl bg-white/85 p-3.5">
+          <h3 className="text-xs font-bold uppercase text-[#073D27]">
+            {strings.outcomeStage.reasonsTitle}
+          </h3>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-[#425B4E]">
+            {decision.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        </div>
       </div>
 
-      <div className="mt-5 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4">
-        <h3 className="text-sm font-bold text-[#073D27]">
-          {strings.outcomeStage.reasonsTitle}
+      {decision.level === 'red' && <div className="mt-4">{warningCard}</div>}
+
+      {/* A. YOUR HEALTH ASSESSMENT */}
+      <div className="mt-4 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4">
+        <h3 className="text-sm font-extrabold text-[#073D27]">
+          {strings.guidance.assessmentTitle}
         </h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[#425B4E]">
-          {decision.reasons.map((reason) => (
-            <li key={reason}>{reason}</li>
+        <p className="mt-1.5 text-sm leading-relaxed text-[#0E2419]">
+          {guidance.assessmentSummary}
+        </p>
+        <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#425B4E]">
+          {guidance.nonDiagnosticNotice}
+        </p>
+      </div>
+
+      {/* C. WHAT YOU SHOULD DO NOW */}
+      <div className="mt-4 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4">
+        <h3 className="text-sm font-extrabold text-[#073D27]">
+          {strings.guidance.nextStepsTitle}
+        </h3>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-[#0E2419]">
+          {guidance.nextSteps.map((step) => (
+            <li key={step}>{step}</li>
           ))}
         </ul>
       </div>
+
+      {/* D. PRECAUTIONS */}
+      <div className="mt-4 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4">
+        <h3 className="text-sm font-extrabold text-[#073D27]">
+          {strings.guidance.precautionsTitle}
+        </h3>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-[#425B4E]">
+          {guidance.precautions.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+
+      {/* E. WARNING SIGNS (for non-RED; RED shows warning signs immediately above) */}
+      {decision.level !== 'red' && <div className="mt-4">{warningCard}</div>}
+
+      {/* Karnataka Healthcare Facility Discovery */}
+      <FacilityFinderPanel
+        strings={strings}
+        triageLevel={decision.level}
+        selectedDistrict={selectedDistrict}
+        onSelectDistrict={onSelectDistrict}
+      />
 
       <div className="mt-7 flex items-center justify-between gap-3">
         <button
@@ -728,56 +978,68 @@ export function TriageOutcomeScreen({
   );
 }
 
-/* Stage 6: Doctor Summary */
+/* Stage 6: Structured Doctor Handover Summary */
 interface SummaryStageProps {
   strings: UIStrings;
+  consultationMode: ConsultationMode;
+  workerConsentConfirmed: boolean;
+  onToggleWorkerConsent: (checked: boolean) => void;
   patientInfo: PatientInfo;
   symptomText: string;
   symptomDuration: string;
   questions: FollowUpQuestion[];
   answers: FollowUpAnswer[];
   decision: TriageDecision;
+  guidance: HealthGuidance;
   assessedAt: string;
+  reassessments?: ReassessmentRecord[];
   isSaved: boolean;
   onReplaySummary: () => void;
   onSaveSummary: () => void;
+  onStartReassessment: () => void;
   onFinish: () => void;
 }
 
 export function DoctorSummaryScreen({
   strings,
+  consultationMode,
+  workerConsentConfirmed,
+  onToggleWorkerConsent,
   patientInfo,
   symptomText,
   symptomDuration,
   questions,
   answers,
   decision,
+  guidance,
   assessedAt,
+  reassessments = [],
   isSaved,
   onReplaySummary,
   onSaveSummary,
+  onStartReassessment,
   onFinish,
 }: SummaryStageProps) {
   const [exportStatus, setExportStatus] = useState<string | null>(null);
 
-  const answerLabel = (val: AnswerValue) => {
-    if (val === 'yes') return strings.followUpStage.yes;
-    if (val === 'no') return strings.followUpStage.no;
-    return strings.followUpStage.unknown;
-  };
-
-  const outcomeTitle =
-    decision.level === 'red'
-      ? strings.outcomeStage.redTitle
-      : decision.level === 'yellow'
-        ? strings.outcomeStage.yellowTitle
-        : strings.outcomeStage.greenTitle;
-
-  const formattedDateTime = new Date(assessedAt).toLocaleString();
+  const report = buildStructuredDoctorReport({
+    strings,
+    consultationMode,
+    patientInfo,
+    symptomText,
+    symptomDuration,
+    questions,
+    answers,
+    decision,
+    guidance,
+    assessedAt,
+    reassessments,
+  });
 
   const buildPlainText = () =>
     formatDoctorSummaryText({
       strings,
+      consultationMode,
       patientInfo,
       symptomText,
       symptomDuration,
@@ -785,6 +1047,7 @@ export function DoctorSummaryScreen({
       answers,
       decision,
       assessedAt,
+      reassessments,
     });
 
   const handleCopy = async () => {
@@ -824,6 +1087,11 @@ export function DoctorSummaryScreen({
           <p className="mt-1 text-sm text-[#425B4E]">
             {strings.summaryStage.subtitle}
           </p>
+          {consultationMode === 'asha_anm' && (
+            <span className="mt-2 inline-block rounded-full bg-[#E2F2EA] px-3 py-1 text-xs font-bold text-[#0B5D3B]">
+              {strings.ashaMode.workerAssistedTag}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -835,76 +1103,212 @@ export function DoctorSummaryScreen({
         </button>
       </div>
 
-      <div className="mt-5 space-y-4 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-5 text-sm">
-        <div>
+      <div className="mt-5 space-y-5 text-sm">
+        <div className="rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-4">
           <span className="font-bold text-[#073D27]">
             {strings.summaryStage.dateTimeLabel}:{' '}
           </span>
-          <span className="text-[#0E2419]">{formattedDateTime}</span>
+          <span className="text-[#0E2419]">{report.assessedAtFormatted}</span>
         </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.patientLabel}:{' '}
-          </span>
-          <span className="text-[#0E2419]">
-            {patientInfo.nameOrRelation || strings.summaryStage.notProvided}
-          </span>
-        </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.ageLabel}:{' '}
-          </span>
-          <span className="text-[#0E2419]">
-            {patientInfo.ageYears !== null
-              ? `${patientInfo.ageYears} (${patientInfo.ageGroup})`
-              : patientInfo.ageGroup}
-          </span>
-        </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.symptomsLabel}:{' '}
-          </span>
-          <p className="mt-1 rounded-xl bg-white p-3 text-[#0E2419]">
-            {symptomText}
-          </p>
-        </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.durationLabel}:{' '}
-          </span>
-          <span className="text-[#0E2419]">
-            {symptomDuration || strings.summaryStage.notProvided}
-          </span>
-        </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.answersLabel}:
-          </span>
-          <ul className="mt-1.5 space-y-1 text-[#425B4E]">
-            {answers.map((a) => {
-              const localizedPrompt =
-                questions.find((q) => q.id === a.questionId)?.prompt ??
-                a.questionText;
-              return (
-                <li key={a.questionId}>
-                  • {localizedPrompt}:{' '}
-                  <strong className="text-[#0E2419]">
-                    {answerLabel(a.answer)}
-                  </strong>
+
+        {/* Section 1: Patient-Reported & Worker-Entered Information */}
+        <div className="space-y-3 rounded-2xl border border-[#D7E6DD] bg-[#F4F8F5] p-5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wide text-[#0B5D3B]">
+            {consultationMode === 'asha_anm'
+              ? `${strings.report.patientReportedSection} • ${strings.ashaMode.workerEnteredSection}`
+              : strings.report.patientReportedSection}
+          </h2>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.patientLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.patientReported.nameOrRelation}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.ageLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.patientReported.ageDisplay}
+            </span>
+          </div>
+          {report.patientReported.sexDisplay && (
+            <div>
+              <span className="font-bold text-[#073D27]">
+                {strings.summaryStage.sexLabel}:{' '}
+              </span>
+              <span className="text-[#0E2419]">
+                {report.patientReported.sexDisplay}
+              </span>
+            </div>
+          )}
+          {report.patientReported.pregnancyDisplay && (
+            <div>
+              <span className="font-bold text-[#073D27]">
+                {strings.summaryStage.pregnancyLabel}:{' '}
+              </span>
+              <span className="text-[#0E2419]">
+                {report.patientReported.pregnancyDisplay}
+              </span>
+            </div>
+          )}
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.mainComplaintLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.patientReported.mainComplaint}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.symptomsLabel}:{' '}
+            </span>
+            <p className="mt-1 rounded-xl bg-white p-3 text-[#0E2419]">
+              {report.patientReported.symptoms}
+            </p>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.durationLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.patientReported.duration}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.medicalHistoryLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.patientReported.medicalHistory}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.answersLabel}:
+            </span>
+            <ul className="mt-1.5 space-y-1 text-[#425B4E]">
+              {report.patientReported.followUpItems.map((item) => (
+                <li key={item.prompt}>
+                  • {item.prompt}:{' '}
+                  <strong className="text-[#0E2419]">{item.answerLabel}</strong>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </div>
         </div>
-        <div>
-          <span className="font-bold text-[#073D27]">
-            {strings.summaryStage.triageLabel}:{' '}
-          </span>
-          <span className="font-extrabold text-[#0E2419]">{outcomeTitle}</span>
+
+        {/* Section 2: System-Generated Assessment & Guidance */}
+        <div className="space-y-3 rounded-2xl border border-[#C2D9CC] bg-white p-5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wide text-[#0B5D3B]">
+            {strings.report.systemAssessmentSection}
+          </h2>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.positiveFindingsLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.systemAssessment.positiveFindings.length > 0
+                ? report.systemAssessment.positiveFindings.join('; ')
+                : strings.report.noneReported}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.negativeFindingsLabel}:{' '}
+            </span>
+            <span className="text-[#425B4E]">
+              {report.systemAssessment.negativeFindings.length > 0
+                ? report.systemAssessment.negativeFindings.join('; ')
+                : strings.report.noneReported}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.summaryStage.triageLabel}:{' '}
+            </span>
+            <span className="font-extrabold text-[#0E2419]">
+              {report.systemAssessment.triageTitle}
+            </span>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs text-[#425B4E]">
+              {report.systemAssessment.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.guidanceProvidedLabel}:{' '}
+            </span>
+            <p className="mt-1 text-[#0E2419]">
+              {report.systemAssessment.guidanceSummary}
+            </p>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.guidance.timeframeLabel}:{' '}
+            </span>
+            <span className="text-[#0E2419]">
+              {report.systemAssessment.timeframe}
+            </span>
+          </div>
+          <div>
+            <span className="font-bold text-[#073D27]">
+              {strings.report.nextStepsLabel}:
+            </span>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-[#0E2419]">
+              {report.systemAssessment.nextSteps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ul>
+          </div>
         </div>
+
+        {report.followUpHistory.length > 0 && (
+          <div className="space-y-3 rounded-2xl border border-[#C2D9CC] bg-[#F4F8F5] p-5">
+            <h2 className="text-xs font-extrabold uppercase tracking-wide text-[#0B5D3B]">
+              {strings.reassessment.historySectionTitle}
+            </h2>
+            {report.followUpHistory.map((item, idx) => (
+              <div
+                key={`${item.assessedAtFormatted}-${idx}`}
+                className="rounded-xl border border-[#D7E6DD] bg-white p-3.5 text-xs"
+              >
+                <p className="font-bold text-[#073D27]">
+                  {strings.reassessment.followUpEntryLabel} #{idx + 1} •{' '}
+                  {item.assessedAtFormatted}
+                </p>
+                <p className="mt-1">
+                  <strong>{strings.reassessment.trendQuestion}:</strong>{' '}
+                  {item.trendLabel}
+                </p>
+                <p className="mt-0.5">
+                  <strong>{strings.reassessment.newSymptomsLabel}:</strong>{' '}
+                  {item.newSymptoms}
+                </p>
+                <p className="mt-0.5">
+                  <strong>{strings.reassessment.consultedDoctorLabel}:</strong>{' '}
+                  {item.consultedDoctorLabel}
+                </p>
+                <p className="mt-0.5 font-bold text-[#0E2419]">
+                  {strings.summaryStage.triageLabel}: {item.triageTitle}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="rounded-xl border border-[#FCD34D] bg-[#FFFBEB] p-3 text-xs font-semibold text-[#92400E]">
-          <span className="font-bold">{strings.summaryStage.disclaimerLabel}: </span>
-          {strings.mandatoryDisclaimer}
+          <p>{report.disclaimers.notOfficialRecord}</p>
+          <p className="mt-1">
+            <span className="font-bold">
+              {strings.summaryStage.disclaimerLabel}:{' '}
+            </span>
+            {report.disclaimers.mandatoryDisclaimer}
+          </p>
         </div>
       </div>
 
@@ -944,17 +1348,46 @@ export function DoctorSummaryScreen({
         </button>
       </div>
 
+      {consultationMode === 'asha_anm' && !isSaved && (
+        <div className="no-print mt-5 rounded-2xl border border-[#C2D9CC] bg-[#F4F8F5] p-4 text-xs">
+          <p className="font-extrabold text-[#073D27]">
+            {strings.ashaMode.consentTitle}
+          </p>
+          <p className="mt-1 text-[#425B4E]">{strings.ashaMode.consentBody}</p>
+          <label className="mt-2.5 flex cursor-pointer items-start gap-2 font-bold text-[#0E2419]">
+            <input
+              type="checkbox"
+              checked={workerConsentConfirmed}
+              onChange={(e) => onToggleWorkerConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[#0B5D3B]"
+            />
+            <span>{strings.ashaMode.consentCheckboxLabel}</span>
+          </label>
+        </div>
+      )}
+
       <div className="no-print mt-6 flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onSaveSummary}
-          disabled={isSaved}
-          className="inline-flex items-center gap-2 rounded-xl border border-[#0B5D3B] bg-white px-5 py-3 text-sm font-bold text-[#0B5D3B] hover:bg-[#E2F2EA] disabled:border-[#86EFAC] disabled:bg-[#F0FDF4]"
+          disabled={
+            isSaved ||
+            (consultationMode === 'asha_anm' && !workerConsentConfirmed)
+          }
+          className="inline-flex items-center gap-2 rounded-xl border border-[#0B5D3B] bg-white px-5 py-3 text-sm font-bold text-[#0B5D3B] hover:bg-[#E2F2EA] disabled:cursor-not-allowed disabled:border-[#C2D9CC] disabled:opacity-60"
         >
           <Save className="h-4 w-4" aria-hidden="true" />
           {isSaved
             ? strings.summaryStage.savedConfirmation
             : strings.summaryStage.saveButton}
+        </button>
+
+        <button
+          type="button"
+          onClick={onStartReassessment}
+          className="inline-flex items-center gap-2 rounded-xl border border-[#0B5D3B] bg-[#F4F8F5] px-5 py-3 text-sm font-bold text-[#0B5D3B] hover:bg-[#E2F2EA]"
+        >
+          {strings.reassessment.buttonLabel}
         </button>
 
         <button

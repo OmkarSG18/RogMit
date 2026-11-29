@@ -216,6 +216,7 @@ const YES_PATTERNS = [
   'yes',
   'yeah',
   'yep',
+  'ಹೌದು',
   'हाँ',
   'हां',
   'जी',
@@ -232,6 +233,7 @@ const NO_PATTERNS = [
   'no',
   'nope',
   'not',
+  'ಇಲ್ಲ',
   'नहीं',
   'ना',
   'नाही',
@@ -248,6 +250,9 @@ const UNSURE_PATTERNS = [
   'not sure',
   'dont know',
   "don't know",
+  'ಗೊತ್ತಿಲ್ಲ',
+  'ತಿಳಿದಿಲ್ಲ',
+  'ಖಚಿತವಾಗಿಲ್ಲ',
   'पता नहीं',
   'मालूम नहीं',
   'माहित नाही',
@@ -290,7 +295,7 @@ export function parseSpokenPatientInfo(
 
   const relation = cleaned
     .replace(/\b\d{1,3}\b/g, '')
-    .replace(/(साल|वर्ष|years?|yrs?|old|age|उम्र|वय|வயது|వయసు|বছর)/gi, '')
+    .replace(/(ವರ್ಷ|ಸಾಲ|साल|वर्ष|years?|yrs?|old|age|उम्र|वय|வயது|వయసు|বছর)/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 

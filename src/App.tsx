@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DisclaimerFooter } from './components/DisclaimerFooter';
 import { Header } from './components/Header';
+import { ReassessmentPanel } from './components/ReassessmentPanel';
 import { SavedSummariesModal } from './components/SavedSummariesModal';
 import { StageStepper } from './components/StageStepper';
 import {
@@ -15,20 +16,24 @@ import { WelcomeScreen } from './components/WelcomeScreen';
 import { getUIStrings } from './config/i18n';
 import { SUPPORTED_LANGUAGES, type UIStrings } from './config/languages';
 import { sessionStorageService } from './services/sessionStorage';
+import { formatAgeGroupLabel } from './services/summaryExport';
 import {
   parseSpokenAnswer,
   parseSpokenPatientInfo,
   speechRecognitionService,
   type SpeechErrorCode,
 } from './services/speechRecognition';
+import { generateHealthGuidance } from './services/guidanceEngine';
 import { buildFollowUpQuestions, evaluateTriage } from './services/triageEngine';
 import { ttsService } from './services/tts';
 import type {
   AnswerValue,
+  ConsultationMode,
   FollowUpAnswer,
   FollowUpQuestion,
   LanguageCode,
   PatientInfo,
+  ReassessmentRecord,
   SavedSummary,
   TriageDecision,
   TriageStage,
@@ -38,7 +43,8 @@ const INITIAL_PATIENT: PatientInfo = {
   nameOrRelation: '',
   ageYears: null,
   ageGroup: '5_to_64',
-  pregnantOrPostpartum: 'no',
+  sexAssignedAtBirth: null,
+  pregnantOrPostpartum: null,
 };
 
 function mapSpeechErrorMessage(code: SpeechErrorCode, strings: UIStrings): string {
@@ -59,7 +65,10 @@ function mapSpeechErrorMessage(code: SpeechErrorCode, strings: UIStrings): strin
 }
 
 export function App() {
-  const [language, setLanguage] = useState<LanguageCode>('hi');
+  const [language, setLanguage] = useState<LanguageCode>('kn');
+  const [consultationMode, setConsultationMode] =
+    useState<ConsultationMode>('patient');
+  const [workerConsentConfirmed, setWorkerConsentConfirmed] = useState(false);
   const [stage, setStage] = useState<TriageStage>('welcome');
   const [symptomText, setSymptomText] = useState('');
   const [symptomDuration, setSymptomDuration] = useState('');
@@ -67,6 +76,8 @@ export function App() {
   const [patientInfo, setPatientInfo] = useState<PatientInfo>(INITIAL_PATIENT);
   const [followUpAnswers, setFollowUpAnswers] = useState<FollowUpAnswer[]>([]);
   const [followUpIndex, setFollowUpIndex] = useState(0);
+  const [isReviewingFollowUps, setIsReviewingFollowUps] = useState(false);
+  const [selectedDistrict, setSelectedDistrict] = useState('');
   const [hasCompletedTriage, setHasCompletedTriage] = useState(false);
   const [assessedAt, setAssessedAt] = useState<string>(() =>
     new Date().toISOString()
@@ -80,6 +91,10 @@ export function App() {
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [speechFailureCount, setSpeechFailureCount] = useState(0);
   const [isSavedModalOpen, setIsSavedModalOpen] = useState(false);
+  const [currentSummaryId, setCurrentSummaryId] = useState<string | null>(null);
+  const [activeReassessmentId, setActiveReassessmentId] = useState<
+    string | null
+  >(null);
   const [isCurrentSaved, setIsCurrentSaved] = useState(false);
   const [savedSummaries, setSavedSummaries] = useState<SavedSummary[]>(() =>
     sessionStorageService.listSummaries()
@@ -104,6 +119,17 @@ export function App() {
     strings,
     symptomText,
   ]);
+
+  const guidance = useMemo(() => {
+    if (!decision) return null;
+    return generateHealthGuidance(
+      symptomText,
+      patientInfo,
+      followUpAnswers,
+      decision,
+      strings
+    );
+  }, [decision, followUpAnswers, patientInfo, strings, symptomText]);
 
   const latestSymptomRef = useRef('');
 
@@ -163,7 +189,11 @@ export function App() {
       return [
         `${strings.summaryStage.title}.`,
         `${strings.summaryStage.patientLabel}: ${patientInfo.nameOrRelation || strings.summaryStage.notProvided}.`,
-        `${strings.summaryStage.ageLabel}: ${patientInfo.ageYears ?? patientInfo.ageGroup}.`,
+        `${strings.summaryStage.ageLabel}: ${
+          patientInfo.ageYears !== null
+            ? `${patientInfo.ageYears} (${formatAgeGroupLabel(patientInfo.ageGroup, strings)})`
+            : formatAgeGroupLabel(patientInfo.ageGroup, strings)
+        }.`,
         `${strings.summaryStage.symptomsLabel}: ${symptomText}.`,
         `${strings.summaryStage.durationLabel}: ${symptomDuration || strings.summaryStage.notProvided}.`,
         `${strings.summaryStage.answersLabel}: ${answersText}.`,
@@ -331,18 +361,12 @@ export function App() {
       },
     ];
     setFollowUpAnswers(updatedAnswers);
-
-    const nextPatientInfo =
-      question.id === 'pregnancy'
-        ? { ...patientInfo, pregnantOrPostpartum: answer }
-        : patientInfo;
-    if (question.id === 'pregnancy') {
-      setPatientInfo(nextPatientInfo);
-    }
-
     setSpeechError(null);
     if (followUpIndex + 1 < followUpQuestions.length) {
       setFollowUpIndex((idx) => idx + 1);
+    } else if (consultationMode === 'asha_anm') {
+      stopSpeechAndTTS();
+      setIsReviewingFollowUps(true);
     } else {
       stopSpeechAndTTS();
       setAssessedAt(new Date().toISOString());
@@ -389,21 +413,47 @@ export function App() {
     setIsListening(started);
   };
 
-  const handleSaveCurrentSummary = () => {
-    if (!decision) return;
+  const handleSaveCurrentSummary = (): string | null => {
+    if (!decision) return null;
+    const id =
+      currentSummaryId ??
+      `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const existing = savedSummaries.find((s) => s.id === id);
     const summary: SavedSummary = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      schemaVersion: 2,
+      id,
       createdAt: assessedAt,
       language,
+      consultationMode,
+      workerConsentConfirmed:
+        consultationMode === 'asha_anm' ? workerConsentConfirmed : undefined,
       patientInfo,
       symptomText,
       symptomDuration,
       followUpAnswers,
       decision,
+      reassessments: existing?.reassessments ?? [],
     };
     const updated = sessionStorageService.saveSummary(summary);
     setSavedSummaries(updated);
+    setCurrentSummaryId(id);
     setIsCurrentSaved(true);
+    return id;
+  };
+
+  const handleStartReassessmentFromCurrent = () => {
+    const savedId = handleSaveCurrentSummary();
+    if (savedId) {
+      setActiveReassessmentId(savedId);
+    }
+  };
+
+  const handleAppendReassessment = (
+    summaryId: string,
+    record: ReassessmentRecord
+  ) => {
+    const updated = sessionStorageService.appendReassessment(summaryId, record);
+    setSavedSummaries(updated);
   };
 
   const handleResetSession = () => {
@@ -415,7 +465,10 @@ export function App() {
     setPatientInfo(INITIAL_PATIENT);
     setFollowUpAnswers([]);
     setFollowUpIndex(0);
+    setIsReviewingFollowUps(false);
+    setWorkerConsentConfirmed(false);
     setHasCompletedTriage(false);
+    setCurrentSummaryId(null);
     setSpeechError(null);
     setSpeechFailureCount(0);
     setIsCurrentSaved(false);
@@ -437,6 +490,18 @@ export function App() {
       />
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {consultationMode === 'asha_anm' && (
+          <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#0B5D3B] bg-[#E2F2EA] px-4 py-2.5 text-xs font-bold text-[#073D27]">
+            <span>{strings.ashaMode.activeBanner}</span>
+            <button
+              type="button"
+              onClick={() => setConsultationMode('patient')}
+              className="rounded-lg border border-[#0B5D3B] bg-white px-3 py-1 text-xs font-bold text-[#0B5D3B] hover:bg-[#F4F8F5]"
+            >
+              {strings.ashaMode.returnToPatientMode}
+            </button>
+          </div>
+        )}
         {isOffline && (
           <div
             role="status"
@@ -450,6 +515,8 @@ export function App() {
         {stage === 'welcome' && (
           <WelcomeScreen
             language={language}
+            consultationMode={consultationMode}
+            onChangeMode={setConsultationMode}
             strings={strings}
             isListening={isListening}
             isSpeechSupported={isSpeechSupported}
@@ -538,6 +605,8 @@ export function App() {
         {stage === 'follow_up' && (
           <FollowUpScreen
             strings={strings}
+            consultationMode={consultationMode}
+            isReviewingAnswers={isReviewingFollowUps}
             questions={followUpQuestions}
             currentIndex={followUpIndex}
             answers={followUpAnswers}
@@ -547,6 +616,18 @@ export function App() {
             speechFailureCount={speechFailureCount}
             onToggleVoiceAnswer={handleToggleFollowUpVoice}
             onSelectAnswer={recordFollowUpAnswer}
+            onEditQuestionIndex={(idx) => {
+              setIsReviewingFollowUps(false);
+              setFollowUpIndex(idx);
+            }}
+            onConfirmAnswers={() => {
+              stopSpeechAndTTS();
+              setIsReviewingFollowUps(false);
+              setAssessedAt(new Date().toISOString());
+              setHasCompletedTriage(true);
+              setIsCurrentSaved(false);
+              setStage('triage_outcome');
+            }}
             onSpeakPrompt={speakText}
             onPrevQuestion={() => {
               stopSpeechAndTTS();
@@ -560,14 +641,19 @@ export function App() {
           />
         )}
 
-        {stage === 'triage_outcome' && decision && (
+        {stage === 'triage_outcome' && decision && guidance && (
           <TriageOutcomeScreen
             strings={strings}
+            consultationMode={consultationMode}
             decision={decision}
+            guidance={guidance}
+            selectedDistrict={selectedDistrict}
+            onSelectDistrict={setSelectedDistrict}
             onSpeakPrompt={speakText}
             onBack={() => {
               stopSpeechAndTTS();
               setFollowUpIndex(followUpQuestions.length - 1);
+              setIsReviewingFollowUps(consultationMode === 'asha_anm');
               setStage('follow_up');
             }}
             onViewSummary={() => {
@@ -577,19 +663,30 @@ export function App() {
           />
         )}
 
-        {stage === 'doctor_summary' && decision && (
+        {stage === 'doctor_summary' && decision && guidance && (
           <DoctorSummaryScreen
             strings={strings}
+            consultationMode={consultationMode}
+            workerConsentConfirmed={workerConsentConfirmed}
+            onToggleWorkerConsent={setWorkerConsentConfirmed}
             patientInfo={patientInfo}
             symptomText={symptomText}
             symptomDuration={symptomDuration}
             questions={followUpQuestions}
             answers={followUpAnswers}
             decision={decision}
+            guidance={guidance}
             assessedAt={assessedAt}
+            reassessments={
+              savedSummaries.find((s) => s.id === currentSummaryId)
+                ?.reassessments ?? []
+            }
             isSaved={isCurrentSaved}
             onReplaySummary={() => speakText(buildSummarySpeechText(decision))}
-            onSaveSummary={handleSaveCurrentSummary}
+            onSaveSummary={() => {
+              handleSaveCurrentSummary();
+            }}
+            onStartReassessment={handleStartReassessmentFromCurrent}
             onFinish={() => {
               stopSpeechAndTTS();
               setStage('closing_disclaimer');
@@ -616,6 +713,10 @@ export function App() {
         isOpen={isSavedModalOpen}
         onClose={() => setIsSavedModalOpen(false)}
         summaries={savedSummaries}
+        onStartReassessment={(summaryId) => {
+          setIsSavedModalOpen(false);
+          setActiveReassessmentId(summaryId);
+        }}
         onDelete={(id) =>
           setSavedSummaries(sessionStorageService.deleteSummary(id))
         }
@@ -625,6 +726,23 @@ export function App() {
         }}
         strings={strings}
       />
+
+      {activeReassessmentId &&
+        (() => {
+          const targetSummary = savedSummaries.find(
+            (s) => s.id === activeReassessmentId
+          );
+          if (!targetSummary) return null;
+          return (
+            <ReassessmentPanel
+              summary={targetSummary}
+              language={language}
+              strings={strings}
+              onSaveReassessment={handleAppendReassessment}
+              onClose={() => setActiveReassessmentId(null)}
+            />
+          );
+        })()}
     </div>
   );
 }

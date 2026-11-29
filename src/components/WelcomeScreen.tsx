@@ -9,11 +9,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, type UIStrings } from '../config/languages';
-import type { LanguageCode } from '../types/triage';
+import type { ConsultationMode, LanguageCode } from '../types/triage';
 import { MicrophoneButton } from './MicrophoneButton';
 
 interface WelcomeScreenProps {
   language: LanguageCode;
+  consultationMode: ConsultationMode;
+  onChangeMode: (mode: ConsultationMode) => void;
   strings: UIStrings;
   isListening: boolean;
   isSpeechSupported: boolean;
@@ -30,6 +32,8 @@ interface WelcomeScreenProps {
 
 export function WelcomeScreen({
   language,
+  consultationMode,
+  onChangeMode,
   strings,
   isListening,
   isSpeechSupported,
@@ -85,6 +89,53 @@ export function WelcomeScreen({
           <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed text-[#425B4E] sm:text-lg">
             {strings.welcomeSubtext}
           </p>
+        </div>
+
+        {/* Consultation Mode Selector (Patient Mode default vs ASHA/ANM Assisted Mode) */}
+        <div className="mt-6">
+          <span className="block text-center text-xs font-bold uppercase tracking-wide text-[#425B4E]">
+            {strings.ashaMode.modeSelectorLabel}
+          </span>
+          <div
+            role="group"
+            aria-label={strings.ashaMode.modeSelectorLabel}
+            className="mt-2 grid gap-2.5 sm:grid-cols-2"
+          >
+            <button
+              type="button"
+              aria-pressed={consultationMode === 'patient'}
+              onClick={() => onChangeMode('patient')}
+              className={`rounded-2xl border p-3.5 text-left transition ${
+                consultationMode === 'patient'
+                  ? 'border-[#0B5D3B] bg-[#E2F2EA] text-[#073D27]'
+                  : 'border-[#D7E6DD] bg-[#F4F8F5] text-[#425B4E] hover:border-[#0B5D3B]'
+              }`}
+            >
+              <span className="block text-sm font-extrabold">
+                {strings.ashaMode.patientModeLabel}
+              </span>
+              <span className="mt-0.5 block text-xs">
+                {strings.ashaMode.patientModeDesc}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={consultationMode === 'asha_anm'}
+              onClick={() => onChangeMode('asha_anm')}
+              className={`rounded-2xl border p-3.5 text-left transition ${
+                consultationMode === 'asha_anm'
+                  ? 'border-[#0B5D3B] bg-[#E2F2EA] text-[#073D27]'
+                  : 'border-[#D7E6DD] bg-[#F4F8F5] text-[#425B4E] hover:border-[#0B5D3B]'
+              }`}
+            >
+              <span className="block text-sm font-extrabold">
+                {strings.ashaMode.ashaModeLabel}
+              </span>
+              <span className="mt-0.5 block text-xs">
+                {strings.ashaMode.ashaModeDesc}
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="mt-8 flex flex-col items-center justify-center rounded-2xl bg-[#F4F8F5] px-4 py-7">
@@ -155,7 +206,7 @@ export function WelcomeScreen({
           <span className="font-semibold text-[#073D27]">
             {langConfig.nativeName} ({langConfig.speechRecognitionLang}):
           </span>{' '}
-          {langConfig.browserSupportNote}
+          {strings.browserSpeechSupportNote}
         </p>
       </section>
 

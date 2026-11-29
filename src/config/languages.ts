@@ -39,6 +39,7 @@ export interface UIStrings {
   clearAllLabel: string;
   languageLabel: string;
   languageSupportNotice: string;
+  browserSpeechSupportNote: string;
   listenAloudButton: string;
   replayButton: string;
   stopSpeakingButton: string;
@@ -101,6 +102,14 @@ export interface UIStrings {
     age5to64: string;
     age65Plus: string;
     ageUnknown: string;
+    sexLabel: string;
+    sexOptions: {
+      male: string;
+      female: string;
+      intersex: string;
+      not_sure: string;
+      prefer_not_to_say: string;
+    };
     pregnantLabel: string;
     yes: string;
     no: string;
@@ -118,7 +127,6 @@ export interface UIStrings {
       breathing: string;
       chestPain: string;
       unconsciousOrSeizures: string;
-      pregnancy: string;
       existingConditions: string;
     };
   };
@@ -150,6 +158,8 @@ export interface UIStrings {
     dateTimeLabel: string;
     patientLabel: string;
     ageLabel: string;
+    sexLabel: string;
+    pregnancyLabel: string;
     symptomsLabel: string;
     durationLabel: string;
     answersLabel: string;
@@ -167,6 +177,153 @@ export interface UIStrings {
     replaySummaryButton: string;
     notProvided: string;
   };
+  guidance: {
+    assessmentTitle: string;
+    triageResultTitle: string;
+    nextStepsTitle: string;
+    precautionsTitle: string;
+    warningSignsTitle: string;
+    timeframeLabel: string;
+    nonDiagnosticNotice: string;
+    insufficientInfoNotice: string;
+    greenNotRuledOutNotice: string;
+    triageMeaning: {
+      green: string;
+      yellow: string;
+      red: string;
+    };
+    timeframes: {
+      green: string;
+      yellow: string;
+      red: string;
+    };
+    clusters: {
+      cardiorespiratory_alert: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+      neurological_alert: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+      maternal_obstetric: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+      fever_respiratory: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+      gastrointestinal: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+      general_other: {
+        assessment: string;
+        nextSteps: string[];
+        precautions: string[];
+        warningSigns: string[];
+      };
+    };
+  };
+  report: {
+    patientReportedSection: string;
+    systemAssessmentSection: string;
+    mainComplaintLabel: string;
+    medicalHistoryLabel: string;
+    findingsLabel: string;
+    positiveFindingsLabel: string;
+    negativeFindingsLabel: string;
+    guidanceProvidedLabel: string;
+    nextStepsLabel: string;
+    notOfficialRecordNotice: string;
+    noneReported: string;
+  };
+  facilities: {
+    sectionTitle: string;
+    sectionSubtitle: string;
+    redEmergencyNotice: string;
+    openButton: string;
+    hideButton: string;
+    loadingLabel: string;
+    districtLabel: string;
+    allDistricts: string;
+    talukLabel: string;
+    allTaluks: string;
+    typeLabel: string;
+    allTypes: string;
+    searchPlaceholder: string;
+    useLocationButton: string;
+    locationDeniedNotice: string;
+    locationUnavailableNotice: string;
+    locationGrantedNotice: string;
+    approxDistanceLabel: string;
+    callButton: string;
+    phoneUnavailable: string;
+    directionsButton: string;
+    addressUnavailable: string;
+    sourceLabel: string;
+    verifiedDateLabel: string;
+    emptyResults: string;
+    staticDataNotice: string;
+  };
+  reassessment: {
+    buttonLabel: string;
+    title: string;
+    subtitle: string;
+    localStorageNotice: string;
+    originalLabel: string;
+    redEmergencyTopNotice: string;
+    trendQuestion: string;
+    trendImproved: string;
+    trendUnchanged: string;
+    trendWorsened: string;
+    newSymptomsLabel: string;
+    newSymptomsPlaceholder: string;
+    consultedDoctorLabel: string;
+    criticalCheckTitle: string;
+    pregnancyWarningQuestion: string;
+    submitButton: string;
+    cancelButton: string;
+    resultTitle: string;
+    historySectionTitle: string;
+    followUpEntryLabel: string;
+    noFollowUpsYet: string;
+    redProtectedReason: string;
+    yellowProtectedReason: string;
+    worsenedReason: string;
+    newSymptomsReason: string;
+    pregnancyWarningReason: string;
+  };
+  ashaMode: {
+    modeSelectorLabel: string;
+    patientModeLabel: string;
+    patientModeDesc: string;
+    ashaModeLabel: string;
+    ashaModeDesc: string;
+    activeBanner: string;
+    returnToPatientMode: string;
+    clinicalJudgmentNotice: string;
+    reviewAnswersTitle: string;
+    reviewAnswersSubtitle: string;
+    editAnswerButton: string;
+    submitAssessmentButton: string;
+    workerEnteredSection: string;
+    workerAssistedTag: string;
+    consentTitle: string;
+    consentBody: string;
+    consentCheckboxLabel: string;
+  };
   closingStage: {
     title: string;
     body: string;
@@ -176,16 +333,38 @@ export interface UIStrings {
 }
 
 export const SUPPORTED_LANGUAGES: Record<LanguageCode, LanguageConfig> = {
+  kn: {
+    code: 'kn',
+    englishName: 'Kannada',
+    nativeName: 'ಕನ್ನಡ',
+    speechRecognitionLang: 'kn-IN',
+    speechSynthesisLang: 'kn-IN',
+    isPrimary: true,
+    supportStatus: 'full',
+    browserSupportNote:
+      'Primary default language (kn-IN). Browser speech recognition & voice availability depend on device/browser support; typed input is always available.',
+  },
+  en: {
+    code: 'en',
+    englishName: 'English (India)',
+    nativeName: 'English (India)',
+    speechRecognitionLang: 'en-IN',
+    speechSynthesisLang: 'en-IN',
+    isPrimary: false,
+    supportStatus: 'full',
+    browserSupportNote:
+      'Indian English UI and voice codes (en-IN) configured. Browser speech recognition requires an internet connection in supported browsers; typed input always works.',
+  },
   hi: {
     code: 'hi',
     englishName: 'Hindi',
     nativeName: 'हिन्दी',
     speechRecognitionLang: 'hi-IN',
     speechSynthesisLang: 'hi-IN',
-    isPrimary: true,
+    isPrimary: false,
     supportStatus: 'full',
     browserSupportNote:
-      'Primary language. Browser speech recognition requires an internet connection in Chrome/Edge; typed input is always available.',
+      'Hindi UI and voice codes (hi-IN) configured. Browser speech recognition requires an internet connection in Chrome/Edge; typed input is always available.',
   },
   mr: {
     code: 'mr',

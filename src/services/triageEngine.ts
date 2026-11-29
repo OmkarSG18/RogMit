@@ -3,14 +3,17 @@ import type {
   FollowUpAnswer,
   FollowUpQuestion,
   PatientInfo,
+  SexAssignedAtBirth,
   TriageDecision,
 } from '../types/triage';
 
 const RED_FLAG_KEYWORDS = [
-  // Breathing difficulty (EN, HI, MR, TA, TE, BN)
+  // Breathing difficulty (EN, KN, HI, MR, TA, TE, BN)
   'breathing',
   'shortness of breath',
   'cannot breathe',
+  'ಉಸಿರು',
+  'ಉಸಿರಾಟ',
   'सांस',
   'दम घुट',
   'श्वास',
@@ -23,6 +26,9 @@ const RED_FLAG_KEYWORDS = [
   'not responding',
   'seizure',
   'convulsion',
+  'ಪ್ರಜ್ಞೆ',
+  'ಮೂರ್ಛೆ',
+  'ಸೆಳೆತ',
   'बेहोश',
   'होश नहीं',
   'दौरा',
@@ -39,6 +45,8 @@ const RED_FLAG_KEYWORDS = [
   'খিঁচুনি',
   // Chest pain
   'chest pain',
+  'ಎದೆ ನೋವು',
+  'ಎದೆಯಲ್ಲಿ',
   'सीने में दर्द',
   'छाती में दर्द',
   'छातीत',
@@ -48,6 +56,17 @@ const RED_FLAG_KEYWORDS = [
   'বুকে ব্যথা',
   'বুকে',
 ];
+
+/**
+ * Modular eligibility rule for displaying the pregnancy/recent-delivery question.
+ * Male patients skip this question by default; all other selections display it.
+ */
+export function shouldAskPregnancyQuestion(
+  sexAssignedAtBirth: SexAssignedAtBirth | null
+): boolean {
+  if (sexAssignedAtBirth === null) return false;
+  return sexAssignedAtBirth !== 'male';
+}
 
 export function buildFollowUpQuestions(strings: UIStrings): FollowUpQuestion[] {
   return [
@@ -67,11 +86,6 @@ export function buildFollowUpQuestions(strings: UIStrings): FollowUpQuestion[] {
       isCriticalRedFlag: true,
     },
     {
-      id: 'pregnancy',
-      prompt: strings.followUpStage.questions.pregnancy,
-      isCriticalRedFlag: false,
-    },
-    {
       id: 'existingConditions',
       prompt: strings.followUpStage.questions.existingConditions,
       isCriticalRedFlag: false,
@@ -88,13 +102,17 @@ export function evaluateTriage(
   const normalizedText = symptomText.toLowerCase();
   const reasons: string[] = [];
 
-  // 1. Explicit critical Red Flag answers
+  // 1. Explicit critical Red Flag answers (always resolved in current UI language)
   const positiveCritical = followUpAnswers.filter(
     (a) => a.isCriticalRedFlag && a.answer === 'yes'
   );
   if (positiveCritical.length > 0) {
+    const localizedQuestions = buildFollowUpQuestions(strings);
     for (const item of positiveCritical) {
-      reasons.push(item.questionText);
+      const localizedPrompt =
+        localizedQuestions.find((q) => q.id === item.questionId)?.prompt ??
+        item.questionText;
+      reasons.push(localizedPrompt);
     }
     return {
       level: 'red',
@@ -140,10 +158,11 @@ export function evaluateTriage(
     patientInfo.ageGroup === '65_plus' ||
     (patientInfo.ageYears !== null && patientInfo.ageYears >= 65);
 
-  const pregnancyAnswer = followUpAnswers.find((a) => a.questionId === 'pregnancy');
+  const pregnancyRelevant = shouldAskPregnancyQuestion(
+    patientInfo.sexAssignedAtBirth
+  );
   const isPregnantOrPostpartum =
-    patientInfo.pregnantOrPostpartum === 'yes' ||
-    pregnancyAnswer?.answer === 'yes';
+    pregnancyRelevant && patientInfo.pregnantOrPostpartum === 'yes';
 
   if (isUnder5) {
     reasons.push(strings.outcomeStage.reasons.under5);
@@ -163,12 +182,13 @@ export function evaluateTriage(
     reasons.push(strings.outcomeStage.reasons.existingConditions);
   }
 
-  // 6. Uncertain patient risk status
-  if (
-    patientInfo.ageGroup === 'unknown' ||
-    patientInfo.pregnantOrPostpartum === 'unsure' ||
-    pregnancyAnswer?.answer === 'unsure'
-  ) {
+  // 6. Uncertain patient risk status (including unknown/unanswered pregnancy when relevant)
+  const isPregnancyUncertain =
+    pregnancyRelevant &&
+    (patientInfo.pregnantOrPostpartum === 'unsure' ||
+      patientInfo.pregnantOrPostpartum === null);
+
+  if (patientInfo.ageGroup === 'unknown' || isPregnancyUncertain) {
     reasons.push(strings.outcomeStage.reasons.uncertainRisk);
   }
 
